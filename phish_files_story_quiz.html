@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<!--
+  THE PHISH FILES — story-based awareness training + a quiz drawn from the story.
+  Flow: Welcome -> 6 story chapters (each with an INTEL card) -> Exam (10 Qs,
+        every question maps to a chapter) -> Result (certificate on pass 9/10,
+        attempt report + re-read on fail).
+  Deploy via Google Apps Script HtmlService. Results go out through submitResult()
+  (see the TODO hook) to the Sheet that feeds the management dashboard.
+  No external deps except Google Fonts. No localStorage (in-memory state).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Phish Files — Atidiv Security Awareness</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0c1030; --bg2:#161c4a; --panel:#141a44; --panel2:#1b2255;
+    --surface:#ffffff; --surface2:#f4f5fb; --ink:#141838; --muted:#6b7196; --line:#e6e8f4;
+    --coral:#ff5a5f; --corald:#e23b40; --mint:#1fd39a; --mintd:#12b483;
+    --gold:#ffc94d; --violet:#7c6cff; --cyan:#39d4ff; --dim:#9aa1d0;
+    --shadow:0 18px 40px rgba(4,6,25,.4); --r:20px;
+  }
+  *{box-sizing:border-box} html,body{margin:0;padding:0}
+  body{font-family:'Inter',system-ui,sans-serif; color:var(--ink);
+    background:radial-gradient(1100px 700px at 50% -10%, var(--bg2), var(--bg) 62%);
+    min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px;}
+  h1,h2,h3,.display{font-family:'Fredoka',sans-serif; margin:0}
+  .mono{font-family:'JetBrains Mono',monospace}
+  .app{width:100%; max-width:580px}
+  .card{background:var(--surface); border-radius:var(--r); box-shadow:var(--shadow); overflow:hidden}
+  .screen{display:none} .screen.active{display:block; animation:pop .35s ease}
+  @keyframes pop{from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:none}}
+  .pad{padding:28px 26px} .center{text-align:center} .muted{color:var(--muted)} .small{font-size:13px}
+  .eyebrow{font-family:'JetBrains Mono',monospace; letter-spacing:.12em; text-transform:uppercase; font-size:12px; color:var(--cyan)}
+
+  .btn{font-family:'Fredoka'; font-weight:600; font-size:17px; border:0; cursor:pointer;
+    padding:15px 22px; border-radius:14px; color:#fff; width:100%; transition:transform .08s, filter .15s}
+  .btn:active{transform:translateY(1px) scale(.99)}
+  .btn:focus-visible{outline:3px solid var(--cyan); outline-offset:2px}
+  .btn-primary{background:linear-gradient(180deg,#8a7bff,#6a58f5)}
+  .btn-gold{background:linear-gradient(180deg,#ffd66b,#f6b73c); color:#4a3400}
+  .btn-ghost{background:var(--surface2); color:var(--ink); border:1.5px solid var(--line)}
+
+  /* Welcome / story shell (dark "case file") */
+  .dossier{background:linear-gradient(160deg,var(--panel),#10143a); color:#fff; padding:30px 26px}
+  .dossier .stamp{display:inline-block; border:2px solid var(--coral); color:var(--coral); font-family:'JetBrains Mono';
+    font-weight:600; font-size:12px; letter-spacing:.16em; padding:5px 12px; border-radius:8px; transform:rotate(-3deg)}
+  .dossier h1{font-size:40px; margin-top:14px; line-height:1.03}
+  .dossier .sub{color:var(--dim); margin-top:10px; font-size:15px}
+
+  .field{margin-top:14px; text-align:left}
+  .field label{display:block; font-size:13px; color:var(--muted); margin:0 0 6px 2px; font-weight:600}
+  .field input{width:100%; padding:13px 14px; border:1.5px solid var(--line); border-radius:12px; font-size:15px; background:var(--surface2)}
+  .field input:focus{outline:none; border-color:var(--violet); background:#fff}
+
+  /* Story chapter */
+  .chap-top{background:var(--panel); color:#fff; padding:20px 24px 18px}
+  .chap-top .cno{font-family:'JetBrains Mono'; color:var(--gold); font-size:13px; letter-spacing:.1em}
+  .chap-top h2{font-size:26px; margin-top:4px}
+  .chapbar{height:6px; background:#2a3170; border-radius:99px; overflow:hidden; margin-top:14px}
+  .chapbar > i{display:block; height:100%; background:linear-gradient(90deg,var(--violet),var(--cyan)); width:0; transition:width .4s}
+  .story{padding:24px 26px; font-size:16px; line-height:1.62; color:#2c3053}
+  .story p{margin:0 0 14px}
+  .story b{color:var(--ink)}
+  .villain{color:var(--corald); font-weight:700}
+  .intel{margin:8px 26px 24px; border-radius:14px; padding:16px 18px; background:#fff9e9; border:1.5px solid #f4dfa0}
+  .intel .lab{font-family:'JetBrains Mono'; font-size:12px; letter-spacing:.12em; color:#a9781a; font-weight:600}
+  .intel .txt{margin-top:6px; font-size:15px; color:#5b4a1e; line-height:1.5}
+  .intel.def .txt b{color:#7a5f14}
+  .navrow{display:flex; gap:12px; padding:0 26px 24px}
+  .navrow .btn{width:auto; flex:1}
+
+  /* Quiz */
+  .qtext{font-family:'Fredoka'; font-weight:600; font-size:20px; line-height:1.3; margin:6px 0 16px}
+  .tag{display:inline-block; font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.08em; color:var(--violet);
+    background:#efeeff; border-radius:6px; padding:3px 8px; margin-bottom:10px}
+  .opt{display:block; width:100%; text-align:left; background:var(--surface2); border:1.5px solid var(--line);
+    border-radius:13px; padding:14px 15px; margin-bottom:10px; font-size:15px; cursor:pointer; transition:border-color .12s,background .12s}
+  .opt:hover{border-color:var(--violet)} .opt:focus-visible{outline:3px solid var(--cyan); outline-offset:2px}
+  .opt.correct{background:#e7fbf3; border-color:var(--mint); font-weight:600}
+  .opt.wrong{background:#ffecec; border-color:var(--coral)} .opt:disabled{cursor:default}
+  .opt .mk{float:right; font-family:'Fredoka'; font-weight:700}
+  .progress{height:8px; background:#e9ebf5; border-radius:99px; overflow:hidden; margin-bottom:6px}
+  .progress > i{display:block; height:100%; width:0; background:linear-gradient(90deg,var(--violet),var(--cyan)); transition:width .4s}
+  .qhead{display:flex; justify-content:space-between; font-family:'Fredoka'; font-weight:600; font-size:13px; color:var(--muted)}
+  .fb{margin-top:14px; border-radius:14px; padding:14px 16px; display:none; animation:pop .3s}
+  .fb.show{display:block} .fb.ok{background:#e7fbf3; border:1.5px solid var(--mint)} .fb.no{background:#ffecec; border:1.5px solid var(--coral)}
+  .fb .t{font-family:'Fredoka'; font-weight:600; font-size:16px; margin-bottom:4px}
+  .fb.ok .t{color:var(--mintd)} .fb.no .t{color:var(--corald)} .fb .why{font-size:13.5px; color:#3a3f63}
+
+  /* Result */
+  .result-top{padding:30px 26px 6px; text-align:center}
+  .scorebig{font-family:'Fredoka'; font-weight:700; font-size:60px; line-height:1}
+  .pass .scorebig{color:var(--mintd)} .fail .scorebig{color:var(--corald)}
+  .badges{display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px}
+  .chip{background:var(--surface2); border:1.5px solid var(--line); border-radius:99px; padding:8px 14px; font-size:13px; font-family:'Fredoka'; font-weight:600}
+  .chip.win{background:#fff6df; border-color:var(--gold)}
+  .report .item{border:1.5px solid var(--line); border-left:5px solid var(--coral); border-radius:12px; padding:13px 14px; margin-bottom:10px}
+  .report .item .q{font-weight:700; font-size:14.5px; margin-bottom:6px}
+  .report .item .row{font-size:13.5px; margin:3px 0}
+  .report .item .your{color:var(--corald)} .report .item .ans{color:var(--mintd)}
+  .report .item .why{color:var(--muted); margin-top:5px; font-size:13px}
+  #certificate{border:3px double #b89142; border-radius:14px; padding:26px 24px; text-align:center; background:linear-gradient(180deg,#fffdf6,#fff7e6)}
+  #certificate .seal{font-size:40px}
+  #certificate .ct-eyebrow{letter-spacing:.2em; font-size:11px; color:#9a7b2e; font-family:'JetBrains Mono'}
+  #certificate h2{font-size:24px; color:#6a4e12; margin:6px 0 2px}
+  #certificate .name{font-family:'Fredoka'; font-weight:700; font-size:28px; color:var(--ink); margin:12px 0 4px; border-bottom:2px solid #e3cd8f; display:inline-block; padding:0 14px 6px}
+  #certificate .meta{color:#7a6a3e; font-size:13px; margin-top:12px; display:flex; justify-content:space-between}
+  .stack > * + *{margin-top:12px}
+  .confetti{position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:50}
+  .confetti i{position:absolute; top:-12px; width:9px; height:14px; opacity:.9; animation:fall linear forwards}
+  @keyframes fall{to{transform:translateY(105vh) rotate(600deg)}}
+  @media (max-width:420px){ .dossier h1{font-size:32px} .scorebig{font-size:50px} }
+  @media (prefers-reduced-motion:reduce){ *{animation:none!important; transition:none!important} }
+  @media print{ body{background:#fff;padding:0} body *{visibility:hidden} #certificate,#certificate *{visibility:visible} #certificate{position:absolute;left:0;top:0;width:100%} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="card">
+
+    <!-- WELCOME -->
+    <section id="s-welcome" class="screen active">
+      <div class="dossier">
+        <span class="stamp">CASE FILE · 2026</span>
+        <h1>The Phish Files</h1>
+        <div class="sub">A short case told from the attacker's side. Read it, learn how the con works, then pass the exam.</div>
+      </div>
+      <div class="pad">
+        <div class="field"><label for="p-name">Your name</label><input id="p-name" placeholder="e.g. Anand Krishnan" autocomplete="name"></div>
+        <div class="field"><label for="p-email">Work email</label><input id="p-email" type="email" placeholder="you@atidiv.com" autocomplete="email"></div>
+        <div style="height:16px"></div>
+        <button class="btn btn-primary" onclick="openCase()">Open the case file →</button>
+        <p class="muted small center" style="margin-top:12px">6 short chapters, then a 10-question exam. About 6 minutes.</p>
+      </div>
+    </section>
+
+    <!-- STORY -->
+    <section id="s-story" class="screen">
+      <div class="chap-top">
+        <div class="cno" id="c-no">CHAPTER 1 / 6</div>
+        <h2 id="c-title"></h2>
+        <div class="chapbar"><i id="c-bar"></i></div>
+      </div>
+      <div class="story" id="c-body"></div>
+      <div class="intel" id="c-intel">
+        <div class="lab">INTEL //</div>
+        <div class="txt" id="c-intel-txt"></div>
+      </div>
+      <div class="navrow">
+        <button class="btn btn-ghost" id="c-back" onclick="prevChapter()" style="flex:0 0 34%">← Back</button>
+        <button class="btn btn-primary" id="c-next" onclick="nextChapter()">Next →</button>
+      </div>
+    </section>
+
+    <!-- EXAM INTRO -->
+    <section id="s-examintro" class="screen">
+      <div class="pad center">
+        <div class="eyebrow">Case reviewed</div>
+        <h2 style="font-size:26px; margin:8px 0 6px">Ready for the exam?</h2>
+        <p class="muted">10 questions, all pulled straight from the case you just read. You need <b>9 out of 10</b> to pass and earn your certificate.</p>
+        <div style="height:16px"></div>
+        <button class="btn btn-primary" onclick="startQuiz()">Start the exam →</button>
+        <button class="btn btn-ghost" style="margin-top:10px" onclick="gotoChapter(0)">Re-read the case</button>
+      </div>
+    </section>
+
+    <!-- QUIZ -->
+    <section id="s-quiz" class="screen">
+      <div class="pad">
+        <div class="progress"><i id="q-bar"></i></div>
+        <div class="qhead"><span>Question <span id="q-idx">1</span> / 10</span><span style="color:var(--gold)">Score <span id="q-score">0</span></span></div>
+        <div class="tag" id="q-tag"></div>
+        <div class="qtext" id="q-text"></div>
+        <div id="q-opts"></div>
+        <div class="fb" id="q-fb"><div class="t" id="q-fb-t"></div><div class="why" id="q-fb-why"></div></div>
+        <div id="q-next-wrap" style="display:none; margin-top:14px"><button class="btn btn-primary" id="q-next" onclick="nextQuiz()">Next →</button></div>
+      </div>
+    </section>
+
+    <!-- RESULT -->
+    <section id="s-result" class="screen"><div id="result-body"></div></section>
+
+  </div>
+</div>
+<div class="confetti" id="confetti" aria-hidden="true"></div>
+
+<script>
+const PASS_MARK = 9;
+const state = { name:'', email:'', ch:0, qIdx:0, qScore:0, answers:[] };
+
+/* ---------- STORY ---------- */
+const chapters = [
+  { title:'Know your enemy',
+    body:`<p>Meet <span class="villain">Vex</span>. Vex is not a hacker in a hoodie smashing through firewalls. Vex barely writes code.</p>
+          <p>Vex's weapon is <b>you</b>. Most break-ins don't begin with a cracked server. They begin with one email that convinces one busy person to click, type, or pay.</p>
+          <p>That is <b>phishing</b>: tricking a human into handing over access, money, or information.</p>`,
+    intel:`Phishing targets <b>people, not software</b>. The human is the easiest door into any building, which is why awareness is your strongest firewall.` },
+
+  { title:'The recon',
+    body:`<p>Before Vex sends anything, Vex <b>reads</b>. Your company website lists the finance team. LinkedIn shows who reports to whom. An out-of-office reply reveals the boss is travelling.</p>
+          <p>In minutes, Vex knows who to impersonate and who to target.</p>
+          <p>A blast to 10,000 strangers is bulk phishing. An email crafted for you, using your name, your manager, your project, is far more dangerous.</p>`,
+    intel:`<b>Bulk phishing</b> = mass and generic. <b>Spear phishing</b> = targeted and personalised to one person. <b>Whaling</b> = spear phishing aimed at a senior executive.` },
+
+  { title:'The bait',
+    body:`<p>Now Vex builds the lure. The display name reads <b>"IT Helpdesk"</b>. The address underneath is <b>support@atidiv-secure.net</b>, one twist away from real.</p>
+          <p>The subject screams: <b>"Password expires in 2 hours."</b> The link looks fine until you hover over it, and the true address is nothing like the words on screen.</p>
+          <p>Every phishing email leans on the same short list of tricks.</p>`,
+    intel:`The <b>5-second check</b>: 1) Sender domain exact? 2) Rushing you with urgency? 3) An unusual ask (money, logins, secrecy)? 4) Hover the link, does it match? 5) An unexpected attachment?` },
+
+  { title:'The many hooks',
+    body:`<p>Email is only one net. Vex has others.</p>
+          <p>A text about a held parcel is <b>smishing</b>. A phone call from "the bank" is <b>vishing</b>. A QR code on a poster that opens a fake login is <b>quishing</b>.</p>
+          <p>And when Vex already has your password, a flood of login-approval prompts at midnight, hoping you tap "Yes" just to make them stop, is <b>MFA fatigue</b>.</p>`,
+    intel:`<b>Smishing</b> = phishing by SMS. <b>Vishing</b> = by voice call. <b>Quishing</b> = by QR code. <b>MFA fatigue</b> = spamming approval prompts until you tap allow.` },
+
+  { title:'The save',
+    body:`<p>Here is where it falls apart for Vex. The target <b>pauses</b>. She doesn't click the link, she opens the IT portal herself, the way she always does.</p>
+          <p>She hovers, sees the fake address, and forwards the mail to <b>helpdesk@atidiv.com</b>. Vex gets nothing.</p>
+          <p>And if she <i>had</i> clicked and typed her password? Changing it at once and telling IT slams the door before Vex can walk through.</p>`,
+    intel:`Don't click. Verify on a channel you trust. Turn on <b>MFA</b>. Report to <b>helpdesk@atidiv.com</b>. If you already slipped: <b>change your password now</b> and tell IT immediately.` },
+
+  { title:'Case closed',
+    body:`<p>Vex's entire plan depended on one thing: that you would be <b>too busy to look</b>.</p>
+          <p>A four-second glance at the sender, the urgency, and the ask is all it takes to close the case.</p>
+          <p><b>You</b> are the firewall.</p>`,
+    intel:`Slow down. Verify. Report. The strongest defence against every trick in this file is a person who takes four seconds to think.` }
+];
+
+/* ---------- QUIZ (each maps to a chapter) ---------- */
+const quiz = [
+  { tag:'CH.1 KNOW YOUR ENEMY', q:'According to the case, what does phishing mainly target?',
+    opts:['Firewalls and servers','People, not software','Antivirus programs','Company Wi-Fi'], a:1,
+    why:'Vex barely codes. Phishing goes after the human, the easiest door in.' },
+  { tag:'CH.2 THE RECON', q:'Vex researches a target using LinkedIn, the website, and out-of-office replies. A phishing email crafted for one specific person is called…',
+    opts:['Bulk phishing','Spear phishing','Spam','A newsletter'], a:1,
+    why:'Targeted and personalised to one person = spear phishing.' },
+  { tag:'CH.2 THE RECON', q:'Spear phishing aimed specifically at a senior executive is called…',
+    opts:['Whaling','Trolling','Bulk phishing','Snubbing'], a:0,
+    why:'Going after the "big fish" at the top is whaling.' },
+  { tag:'CH.3 THE BAIT', q:'The bait came from "IT Helpdesk" but the address was support@atidiv-secure.net. What is the tell?',
+    opts:['The email was too polite','A look-alike domain, not the real atidiv.com','It had no subject','It arrived at night'], a:1,
+    why:'atidiv-secure.net only looks official. The real domain is atidiv.com.' },
+  { tag:'CH.3 THE BAIT', q:'Which is NOT one of the 5-second checks from the case?',
+    opts:['Is the sender domain exact?','Is it rushing me?','Does the logo look nice?','Does the hovered link match?'], a:2,
+    why:'A nice logo proves nothing, attackers copy them. The checks are domain, urgency, the ask, links, attachments.' },
+  { tag:'CH.4 THE HOOKS', q:'A phishing attempt sent by SMS text message is called…',
+    opts:['Vishing','Quishing','Smishing','Whaling'], a:2,
+    why:'SMS phishing = smishing.' },
+  { tag:'CH.4 THE HOOKS', q:'A scam phone call pretending to be your bank is called…',
+    opts:['Vishing','Smishing','Quishing','Spooling'], a:0,
+    why:'Voice-call phishing = vishing.' },
+  { tag:'CH.4 THE HOOKS', q:'A QR code that opens a fake login page is an example of…',
+    opts:['Whaling','Quishing','Smishing','Spamming'], a:1,
+    why:'QR-code phishing = quishing.' },
+  { tag:'CH.5 THE SAVE', q:'You get an urgent email with a login link. What did the target do right?',
+    opts:['Clicked fast before it locked','Opened the portal herself and reported the mail','Replied asking if it was real','Entered her password to be safe'], a:1,
+    why:'Never use the link. Go direct, then report to helpdesk@atidiv.com.' },
+  { tag:'CH.5 THE SAVE', q:'You clicked a phishing link and typed your password. What is the first thing to do?',
+    opts:['Wait and watch','Change your password immediately and tell IT','Shut the laptop for a week','Only act if you get an alert'], a:1,
+    why:'Change the password at once and report, before the attacker can use it.' }
+];
+
+/* ---------- control ---------- */
+function show(id){ document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active')); document.getElementById(id).classList.add('active'); window.scrollTo(0,0); }
+function openCase(){
+  state.name=(document.getElementById('p-name').value||'').trim()||'Atidiv Team Member';
+  state.email=(document.getElementById('p-email').value||'').trim();
+  gotoChapter(0);
+}
+function gotoChapter(i){ state.ch=i; renderChapter(); show('s-story'); }
+function renderChapter(){
+  const c=chapters[state.ch];
+  document.getElementById('c-no').textContent=`CHAPTER ${state.ch+1} / ${chapters.length}`;
+  document.getElementById('c-title').textContent=c.title;
+  document.getElementById('c-body').innerHTML=c.body;
+  document.getElementById('c-intel-txt').innerHTML=c.intel;
+  document.getElementById('c-bar').style.width=((state.ch+1)/chapters.length*100)+'%';
+  document.getElementById('c-back').style.visibility = state.ch===0?'hidden':'visible';
+  document.getElementById('c-next').textContent = state.ch===chapters.length-1?'Take the exam →':'Next →';
+}
+function nextChapter(){ if(state.ch>=chapters.length-1){ show('s-examintro'); return; } state.ch++; renderChapter(); }
+function prevChapter(){ if(state.ch>0){ state.ch--; renderChapter(); } }
+
+/* ---------- quiz ---------- */
+function startQuiz(){ state.qIdx=0; state.qScore=0; state.answers=[]; renderQuiz(); show('s-quiz'); }
+function renderQuiz(){
+  const it=quiz[state.qIdx];
+  document.getElementById('q-idx').textContent=state.qIdx+1;
+  document.getElementById('q-score').textContent=state.qScore;
+  document.getElementById('q-bar').style.width=(state.qIdx/quiz.length*100)+'%';
+  document.getElementById('q-tag').textContent=it.tag;
+  document.getElementById('q-text').textContent=it.q;
+  const box=document.getElementById('q-opts'); box.innerHTML='';
+  it.opts.forEach((o,i)=>{ const b=document.createElement('button'); b.className='opt'; b.type='button'; b.textContent=o; b.onclick=()=>answerQuiz(i); box.appendChild(b); });
+  document.getElementById('q-fb').className='fb';
+  document.getElementById('q-next-wrap').style.display='none';
+}
+function answerQuiz(choice){
+  const it=quiz[state.qIdx];
+  document.querySelectorAll('#q-opts .opt').forEach((b,i)=>{ b.disabled=true;
+    if(i===it.a){ b.classList.add('correct'); b.innerHTML+='<span class="mk">✓</span>'; }
+    if(i===choice && choice!==it.a){ b.classList.add('wrong'); b.innerHTML+='<span class="mk">✗</span>'; } });
+  const ok=choice===it.a; if(ok) state.qScore++;
+  state.answers.push({i:state.qIdx, choice, correct:it.a, ok});
+  const fb=document.getElementById('q-fb'); fb.className='fb '+(ok?'ok':'no')+' show';
+  document.getElementById('q-fb-t').textContent=ok?'Correct! +1':'Not quite';
+  document.getElementById('q-fb-why').textContent=it.why;
+  document.getElementById('q-score').textContent=state.qScore;
+  document.getElementById('q-next').textContent=state.qIdx===quiz.length-1?'See my result →':'Next →';
+  document.getElementById('q-next-wrap').style.display='block';
+}
+function nextQuiz(){ if(state.qIdx>=quiz.length-1){ finish(); return; } state.qIdx++; renderQuiz(); }
+
+/* ---------- result ---------- */
+function finish(){
+  const passed=state.qScore>=PASS_MARK; submitResult(passed);
+  const pct=Math.round(state.qScore/quiz.length*100);
+  const body=document.getElementById('result-body');
+  const dateStr=new Date().toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'});
+  if(passed){
+    const cid='ATI-'+Date.now().toString().slice(-6);
+    body.className='pass';
+    body.innerHTML=`
+      <div class="result-top">
+        <div style="font-size:48px">🎉</div>
+        <div class="eyebrow" style="color:var(--mintd)">Case solved</div>
+        <div class="scorebig">${state.qScore}/10</div>
+        <div class="muted">${pct}% — you read Vex like a book.</div>
+        <div class="badges">
+          <span class="chip win">🛡️ Certified Aware</span>
+          ${state.qScore===10?'<span class="chip win">💯 Flawless</span>':''}
+          <span class="chip">🗂️ Phish Files cleared</span>
+        </div>
+      </div>
+      <div class="pad">
+        <div id="certificate">
+          <div class="seal">🛡️</div>
+          <div class="ct-eyebrow">ATIDIV · SECURITY AWARENESS</div>
+          <h2>Certificate of Completion</h2>
+          <div class="muted small">This certifies that</div>
+          <div class="name">${esc(state.name)}</div>
+          <div class="muted small">completed <b>The Phish Files</b> and passed the phishing-awareness exam with a score of <b>${state.qScore}/10</b>.</div>
+          <div class="meta"><span>Date: ${dateStr}</span><span>ID: ${cid}</span></div>
+        </div>
+        <div class="stack" style="margin-top:18px">
+          <button class="btn btn-gold" onclick="window.print()">⬇ Download / print certificate</button>
+          <button class="btn btn-ghost" onclick="restart()">Read the case again</button>
+        </div>
+      </div>`;
+    show('s-result'); confetti();
+  }else{
+    body.className='fail';
+    const misses=state.answers.filter(a=>!a.ok);
+    let items=''; misses.forEach(m=>{ const it=quiz[m.i];
+      items+=`<div class="item"><div class="q">${it.q}</div>
+        <div class="row your">Your answer: ${esc(it.opts[m.choice])}</div>
+        <div class="row ans">Correct: ${esc(it.opts[m.correct])}</div>
+        <div class="why">${it.why} <b>(See ${it.tag})</b></div></div>`; });
+    body.innerHTML=`
+      <div class="result-top">
+        <div style="font-size:46px">🗂️</div>
+        <div class="eyebrow" style="color:var(--corald)">Case reopened</div>
+        <div class="scorebig">${state.qScore}/10</div>
+        <div class="muted">You need <b>9/10</b>. Review the notes below, re-read the case, and try again.</div>
+      </div>
+      <div class="pad">
+        <div class="eyebrow" style="color:var(--muted)">Questions to review (${misses.length})</div>
+        <div class="report" style="margin-top:8px">${items}</div>
+        <div class="stack" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="gotoChapter(0)">🔁 Re-read the case</button>
+          <button class="btn btn-ghost" onclick="startQuiz()">Retry exam only</button>
+        </div>
+      </div>`;
+    show('s-result');
+  }
+}
+function restart(){ show('s-welcome'); }
+
+/* ---------- data hook for the management dashboard ---------- */
+function submitResult(passed){
+  const payload={ name:state.name, email:state.email, module:'The Phish Files',
+    quizScore:state.qScore, total:quiz.length, passed:passed, attemptAt:new Date().toISOString() };
+  // TODO (next step): in the Apps Script web app, send to the Sheet:
+  //   google.script.run.saveResult(payload);
+  console.log('RESULT →', payload);
+}
+function esc(s){ return (s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function confetti(){ const c=document.getElementById('confetti'), cols=['#ffc94d','#7c6cff','#1fd39a','#39d4ff','#ff5a5f'];
+  for(let i=0;i<80;i++){ const p=document.createElement('i'); p.style.left=Math.random()*100+'vw'; p.style.background=cols[i%cols.length];
+    p.style.animationDuration=(2+Math.random()*2)+'s'; p.style.animationDelay=(Math.random()*0.6)+'s'; c.appendChild(p);} setTimeout(()=>c.innerHTML='',4200); }
+</script>
+</body>
+</html>
